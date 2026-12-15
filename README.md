@@ -1,68 +1,94 @@
 # College Parent Caller
 
-Keypad-only parent announcements from **Vidyavardhaka College of Engineering, Mysuru**. The assistant speaks; parents select options using their phone keypad.
+College Parent Caller delivers student updates from **Vidyavardhaka College of Engineering, Mysuru** over a phone call. Faculty upload a CSV; the receiver uses the phone keypad to choose a language and hear marks, attendance, or the upcoming SAP date. Only the assistant speaks. The current path uses fixed scripts and **Sarvam AI Bulbul v3** for English, Kannada, and Hindi speech.
 
-The current flow is **1 English / 2 Kannada / 3 Hindi**, parent confirmation, then **1 all marks / 2 attendance / 3 upcoming SAP date**, followed by **1 replay / 2 exit / 3 main menu** and mentor contact details. Faculty upload up to 15 student records at `http://127.0.0.1:8113/faculty`. The [faculty CSV](data/faculty_students_template.csv) supplies one sequential call per row. Faculty enter English text; upload adds Hindi and Kannada phonetic spellings to the saved active CSV. Sarvam AI provides speech after each developer saves their own API key locally. Speech recognition and model interpretation are disabled in this mode. The previous conversational mode remains optional.
+## Current call flow
 
-## Set up on another computer
+| Step | Receiver choice | Result |
+| --- | --- | --- |
+| Language | 1 English, 2 Kannada, 3 Hindi | Selects a fixed script and TTS language |
+| Parent confirmation | 1 confirm, 2 wrong number | Academic details are withheld on a wrong-number response |
+| Main menu | 1 all subject marks, 2 attendance, 3 upcoming SAP date | Announces values from the selected CSV row |
+| After an announcement | 1 replay, 2 exit, 3 main menu | Exit includes the mentor contact when available |
 
-Clone the repository:
+Invalid or missing keypad input is retried up to three times. The caller handles one student row per call, in CSV order, and waits for the call to end before dialing the next. It can call the same parent number for two different student rows. The scripted mode does **not** transcribe parent speech or send their replies to an LLM.
+
+## Data and speech
+
+- Faculty can upload **1–15 student rows** using the [English-only CSV template](data/faculty_students_template.csv). Its two records and phone numbers are fictional; replace them before a real campaign.
+- Each row contains student and parent details, subject marks, attendance, SAP date/time/venue, and mentor contact. Subject columns can vary; total and percentage are calculated from all available subject marks.
+- Upload validates the entire file before replacing the active CSV at `runtime/deployment/students.csv`. A failed upload leaves the previous file intact. Uploading does **not** dial or prepare speech.
+- Python uses the local IndicXlit transliteration model to add Hindi and Kannada script columns for names and SAP time/venue to the saved active CSV. The teacher's English source file is unchanged. Transliteration is phonetic and can require pronunciation review.
+- During a call, Sarvam Bulbul v3 speaks the selected fixed template filled with that row's data. Asterisk controls the call and keypad events. The tested mobile path uses BlueZ Bluetooth hands-free audio and a paired Android phone's SIM; a local SIP softphone provides a computer-only test path.
+
+The detailed CSV fields, exact messages, missing-data behavior, and menu transitions are in [FACULTY_ANNOUNCEMENTS.md](FACULTY_ANNOUNCEMENTS.md).
+
+## Set up from a fresh clone
+
+Read [TEAM_SETUP.md](TEAM_SETUP.md) for the complete procedure. The installer entry point is Windows x64 with Docker Desktop using Linux containers and WSL 2. It checks for at least 16 GB system RAM and 8 GB available Docker memory. The initial installer also downloads models for the optional older conversational pipeline, so allow time and disk space even if you only use scripted Sarvam calls.
 
 ```powershell
 git clone https://github.com/mohdayaan56/college-parent-caller.git
 cd college-parent-caller
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Action Check -Profile cpu -Online
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Action Install -Profile cpu
+docker exec college-parent-portable-caller-1 python -m scripts.configure_scripted_ivr
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Save-SarvamCredentials.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Enable-SarvamTts.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-NameTransliteration.ps1
 ```
 
-Start Docker Desktop with Linux containers and WSL 2. Windows x64, 16 GB RAM and sufficient free disk space are required. For an NVIDIA GPU with at least 10 GiB VRAM:
+The Sarvam key prompt is hidden and saves an encrypted local copy. These setup commands place **no phone calls**. An NVIDIA GPU is optional for the current scripted Sarvam path. The older GPU pipeline can be installed with `-Profile gpu`; an 8 GB RTX 4060 requires `-AllowLowVram`. See [SETUP_GUIDE.md](SETUP_GUIDE.md) for the older pipeline and its resource checks.
+
+## Upload, preview, and call
+
+1. Start services without dialing:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-ProjectServices.ps1
+   ```
+
+2. Open `http://127.0.0.1:8113/faculty`, enter the locally generated admin token from `runtime/deployment/credentials.json`, and upload a completed UTF-8 CSV. The command-line alternative is:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Upload-FacultyCsv.ps1 -CsvPath 'C:\path\to\students.csv' -DateFormat day_first
+   ```
+
+3. Preview the active CSV and call order. This does **not** dial:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-BluetoothCampaign.ps1
+   ```
+
+4. After configuring and checking the paired phone route, the following command places **real cellular calls**, one row at a time:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-BluetoothCampaign.ps1 -Execute
+   ```
+
+The Android route needs a local SIM, Bluetooth adapter, pairing record, and `CollegePhoneGateway` WSL setup. The provided gateway scripts contain checks for the adapter used in development; a different computer may need hardware-specific setup. Follow [MOBILE_PHONE_CALLS.md](MOBILE_PHONE_CALLS.md) and verify audio and receiver keypad input on one controlled call before a batch. For a computer-only demo, follow [LOCAL_SIP_DEMO.md](LOCAL_SIP_DEMO.md). The optional older Twilio route has a separate [guide](TWILIO_SETUP.md); it is not required for Android Bluetooth calls.
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| `app/` | Faculty upload, CSV validation, scripted IVR, campaign state, TTS, Asterisk integration |
+| `scripts/` | Installation helpers, phone gateway, preview, campaign, and local demo commands |
+| `deploy/` | Caller Dockerfiles, pinned Python dependencies, model lock, SIP example |
+| `asterisk/` | PBX Dockerfiles and Bluetooth gateway source |
+| `data/` | Fictional CSV examples only |
+| `tests/` | Automated regression tests and synthetic fixtures |
+
+`runtime/`, `.env`, downloaded models, generated Docker configuration, pairing records, and recordings are gitignored. This repository is public. Keep real student CSVs in the ignored runtime directory or another protected local location; each teammate creates their own installation state and credentials.
+
+## Tests and development
+
+With the Python dependencies installed locally, run:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Action Check -Profile gpu -Online
-powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Action Install -Profile gpu
+python -m unittest discover -s tests -q
 ```
 
-For an 8 GB RTX 4060, append `-AllowLowVram` to both commands. This permits a trial; installation still checks CUDA and available resources. Use `-Profile cpu` for a computer without a suitable NVIDIA GPU. Installation downloads models and generates separate credentials on that computer; it does not place calls.
+The last source handoff passed **204 automated tests** on the development PC. The tests cover code behavior; they do not establish live-call success or latency on a new phone/network. [TEAM_SETUP.md](TEAM_SETUP.md) includes the container test command. The earlier conversational pipeline and its evaluation notes remain in [RECORD_QA_UPGRADE.md](RECORD_QA_UPGRADE.md), [NATIVE_AUDIO_TEST.md](NATIVE_AUDIO_TEST.md), and [NUMBER_SPEECH_FIX.md](NUMBER_SPEECH_FIX.md).
 
-See [TEAM_SETUP.md](TEAM_SETUP.md) for the current keypad-only Sarvam setup, including Docker, local SIP preview, CSV upload and the optional paired Android route. [SETUP_GUIDE.md](SETUP_GUIDE.md) describes the older conversational baseline; its model downloads are not needed to understand the current call flow.
-
-## Computer call demo
-
-For the paired Android SIM route, startup commands, Docker socket recovery and live keypad test results, see [MOBILE_PHONE_CALLS.md](MOBILE_PHONE_CALLS.md).
-
-For outbound calls to mobile phones through Twilio and receiver keypad events, see [TWILIO_SETUP.md](TWILIO_SETUP.md). The custom announcement flow requires an upgraded Twilio account, a voice-capable caller number, and a public HTTPS endpoint.
-
-[LOCAL_SIP_DEMO.md](LOCAL_SIP_DEMO.md) describes the existing Windows MicroSIP demo. On a new computer, install a softphone and configure the generated local SIP account first. The convenience script expects portable MicroSIP at `runtime/deployment/demo-softphone/MicroSIP.exe` and the local `PJSIP/zoiper1` route. The executable and its account configuration are deliberately not in Git.
-
-Once configured:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-LocalSipDemo.ps1
-```
-
-Answer in MicroSIP, press 1 for English, 2 for Kannada or 3 for Hindi, then press 1 to confirm you are the named student's parent. Select 1 for marks, 2 for attendance or 3 for SAP. Local SIP rings a computer softphone. The paired Android route can place cellular calls and delivered live keypad events in the controlled test; use its commands in MOBILE_PHONE_CALLS.md for phone calls.
-
-## Development
-
-Source lives in `app/`, inference and setup tools in `scripts/`, container definitions in `deploy/` and `asterisk/`, and regression tests in `tests/`. Use the fictional sample `data/students.example.csv`; keep actual student records in the ignored runtime directory.
-
-After installation, run the regression tests inside the caller container:
-
-```powershell
-docker exec college-parent-portable-caller-1 mkdir -p /tmp/project-tests/tests
-docker cp tests/. college-parent-portable-caller-1:/tmp/project-tests/tests/
-docker exec -e PYTHONPATH=/tmp/project-tests:/workspace -e OLLAMA_ENABLED=false -e LANGUAGE_MENU_KEYPAD_ONLY=false college-parent-portable-caller-1 python -m unittest discover -s /tmp/project-tests/tests -q
-```
-
-The actual model evaluation is described in [RECORD_QA_UPGRADE.md](RECORD_QA_UPGRADE.md); its development corpus does not establish universal 99% accuracy. [NATIVE_AUDIO_TEST.md](NATIVE_AUDIO_TEST.md) covers automated audio calls, and [NUMBER_SPEECH_FIX.md](NUMBER_SPEECH_FIX.md) covers whole-number pronunciation.
-
-For team changes, pull first, create a branch, commit, push and open a pull request:
-
-```powershell
-git pull --ff-only
-git switch -c feature/my-change
-# Edit and verify your changes.
-git add app scripts tests
-git commit -m "Describe the change"
-git push -u origin feature/my-change
-```
-
-Git excludes downloaded models, virtual environments, generated deployment files, credentials, real student CSVs, certificates, recordings and local softphone state. Each developer installs their own dependencies and generates their own secrets. Do not commit these local files.
+For team changes, pull the latest `main`, work on a branch, run the relevant tests, then open a pull request. Do not commit files from the ignored runtime directory.
