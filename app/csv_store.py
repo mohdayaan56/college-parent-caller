@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import csv
+import math
+import re
+from datetime import date
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +46,18 @@ class StudentRecord:
     parent_name_kn: str = ""
     student_name_hi: str = ""
     student_name_kn: str = ""
+    attendance_percentage: float | None = None
+    sap_date: str = ""
+    sap_time: str = ""
+    sap_venue: str = ""
+    mentor_name: str = ""
+    mentor_phone: str = ""
+    mentor_name_hi: str = ""
+    mentor_name_kn: str = ""
+    sap_venue_hi: str = ""
+    sap_venue_kn: str = ""
+    sap_time_hi: str = ""
+    sap_time_kn: str = ""
 
     def subject_score(self, subject: str) -> int | None:
         raw = subject.lower().strip()
@@ -73,7 +88,7 @@ def load_students(path: Path | None = None) -> list[StudentRecord]:
 
     records: list[StudentRecord] = []
     try:
-        with csv_path.open(newline="", encoding="utf-8") as handle:
+        with csv_path.open(newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
             required = {"parent_name", "parent_phone", "student_id", "student_name"}
             if reader.fieldnames is None or not required.issubset(set(reader.fieldnames)):
@@ -84,12 +99,17 @@ def load_students(path: Path | None = None) -> list[StudentRecord]:
             metadata = required | {
                 "class", "section", "language", "teacher_name", "teacher_phone",
                 "parent_name_hi", "parent_name_kn", "student_name_hi", "student_name_kn",
+                "attendance_percentage", "sap_date", "sap_time", "sap_venue", "mentor_name", "mentor_phone",
+                "mentor_name_hi", "mentor_name_kn", "sap_venue_hi", "sap_venue_kn",
+                "sap_time_hi", "sap_time_kn",
             }
+            if len(reader.fieldnames) != len(set(reader.fieldnames)):
+                raise CsvError("CSV contains duplicate column names")
             subjects = [col for col in reader.fieldnames if col not in metadata]
             if not subjects:
                 raise CsvError("CSV needs at least one subject mark column")
             for line_number, row in enumerate(reader, start=2):
-                if any(row.get(field) is None for field in required):
+                if None in row or any(not str(row.get(field) or '').strip() for field in required):
                     raise CsvError(f"Missing required value on CSV line {line_number}")
                 marks = {
                     subject.strip().lower(): _parse_int(row[subject], subject)
@@ -97,6 +117,23 @@ def load_students(path: Path | None = None) -> list[StudentRecord]:
                 }
                 if not marks:
                     raise CsvError(f"No marks for student {row.get('student_id')}")
+                if any(not 0 <= score <= settings.max_marks_per_subject for score in marks.values()):
+                    raise CsvError(f"Marks outside 0-{settings.max_marks_per_subject} on CSV line {line_number}")
+                attendance = str(row.get('attendance_percentage') or '').strip().removesuffix('%')
+                try:
+                    attendance = float(attendance) if attendance else None
+                except ValueError as exc:
+                    raise CsvError(f"Invalid attendance_percentage on CSV line {line_number}") from exc
+                if attendance is not None and (not math.isfinite(attendance) or not 0 <= attendance <= 100):
+                    raise CsvError(f"Attendance must be between 0 and 100 on CSV line {line_number}")
+                sap_date = str(row.get('sap_date') or '').strip()
+                if sap_date:
+                    try:
+                        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', sap_date):
+                            raise ValueError('Use YYYY-MM-DD')
+                        date.fromisoformat(sap_date)
+                    except ValueError as exc:
+                        raise CsvError(f"sap_date must be YYYY-MM-DD on CSV line {line_number}") from exc
                 total = sum(marks.values())
                 max_total = settings.max_marks_per_subject * len(marks)
                 percentage = round((total / max_total) * 100, 2) if max_total else 0.0
@@ -119,6 +156,18 @@ def load_students(path: Path | None = None) -> list[StudentRecord]:
                         parent_name_kn=str(row.get("parent_name_kn") or "").strip(),
                         student_name_hi=str(row.get("student_name_hi") or "").strip(),
                         student_name_kn=str(row.get("student_name_kn") or "").strip(),
+                        attendance_percentage=attendance,
+                        sap_date=sap_date,
+                        sap_time=str(row.get('sap_time') or '').strip(),
+                        sap_venue=str(row.get('sap_venue') or '').strip(),
+                        mentor_name=str(row.get('mentor_name') or row.get('teacher_name') or '').strip(),
+                        mentor_phone=str(row.get('mentor_phone') or row.get('teacher_phone') or '').strip(),
+                        mentor_name_hi=str(row.get('mentor_name_hi') or '').strip(),
+                        mentor_name_kn=str(row.get('mentor_name_kn') or '').strip(),
+                        sap_venue_hi=str(row.get('sap_venue_hi') or '').strip(),
+                        sap_venue_kn=str(row.get('sap_venue_kn') or '').strip(),
+                        sap_time_hi=str(row.get('sap_time_hi') or '').strip(),
+                        sap_time_kn=str(row.get('sap_time_kn') or '').strip(),
                     )
                 )
     except CsvError:

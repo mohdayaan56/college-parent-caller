@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import io
 import subprocess
 import threading
 import wave
@@ -18,15 +20,52 @@ def _silent_wav(path: Path, seconds: float = 0.4, rate: int = 16000) -> Path:
     return path
 
 
-def synthesize(text: str, outfile: str | Path, language: str = "en") -> Path:
+def synthesize(text: str, outfile: str | Path, language: str = "en",
+               speaking_rate: float | None = None) -> Path:
     path = Path(outfile)
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = (settings.tts_engine or "none").strip().lower()
+    if engine == "sarvam":
+        import httpx
+        from scripts.number_speech import normalize_numbers
+
+        codes = {"en": "en-IN", "hi": "hi-IN", "kn": "kn-IN"}
+        if language not in codes:
+            raise ValueError(f"Unsupported Sarvam language: {language}")
+        if not settings.sarvam_api_key:
+            raise RuntimeError("Sarvam API key is missing. Run scripts/Save-SarvamCredentials.ps1.")
+        spoken = normalize_numbers(text, language)
+        if not spoken.strip() or len(spoken) > 2500:
+            raise ValueError("Sarvam speech text must contain 1 to 2500 characters")
+        speaker = getattr(settings, f"sarvam_speaker_{language}")
+        rate = settings.tts_speaking_rate if speaking_rate is None else speaking_rate
+        if language in {"hi", "kn"}:
+            rate = getattr(settings, f"sarvam_pace_{language}")
+        response = httpx.post(
+            "https://api.sarvam.ai/text-to-speech",
+            headers={"api-subscription-key": settings.sarvam_api_key},
+            json={"text": spoken, "language_code": codes[language],
+                  "model": settings.sarvam_model, "speaker": speaker,
+                  "pace": rate, "temperature": 0.4,
+                  "speech_sample_rate": 16000, "output_audio_codec": "wav"},
+            timeout=settings.sarvam_timeout_seconds,
+        )
+        response.raise_for_status()
+        audios = response.json().get("audios")
+        if not isinstance(audios, list) or len(audios) != 1 or not isinstance(audios[0], str):
+            raise ValueError("Sarvam returned no single audio clip")
+        samples = base64.b64decode(audios[0], validate=True)
+        with wave.open(io.BytesIO(samples), "rb") as wav:
+            if (wav.getnchannels() != 1 or wav.getsampwidth() != 2
+                    or wav.getframerate() != 16000 or not wav.getnframes()):
+                raise ValueError("Sarvam returned invalid PCM audio")
+        path.write_bytes(samples)
+        return path
     if engine == "voiceapi_vits":
         import httpx
         response = httpx.post(settings.vits_url.rstrip('/') + '/synthesize',
                              json={'text': text, 'language': language,
-                                   'speaking_rate':settings.tts_speaking_rate},
+                                   'speaking_rate':settings.tts_speaking_rate if speaking_rate is None else speaking_rate},
                              timeout=settings.vits_timeout_seconds, trust_env=False)
         response.raise_for_status()
         with wave.open(__import__('io').BytesIO(response.content), 'rb') as wav:

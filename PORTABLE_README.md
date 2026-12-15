@@ -1,4 +1,6 @@
-# College parent voice caller
+# College parent voice caller (original portable baseline)
+
+For the current keypad-only Sarvam and faculty CSV workflow, start with **[TEAM_SETUP.md](TEAM_SETUP.md)**. This document records the older portable speech-recognition baseline.
 
 Read **[SETUP_GUIDE.md](SETUP_GUIDE.md)** for installation, RTX GPU configuration,
 local credentials, Zoiper/SIP setup, CSV campaigns and troubleshooting.

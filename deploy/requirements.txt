@@ -11,3 +11,6 @@ soundfile==0.13.1
 sentencepiece==0.2.1
 silero-vad==6.2.3
 onnx==1.18.0
+ctranslate2==4.6.0
+setuptools<81
+huggingface-hub==0.36.0

@@ -10,7 +10,7 @@ from app.csv_store import load_students
 from tests.support import CsvFixtureMixin, DEMO_PHONE, scratch_dir
 
 
-def speech(_text, path, _language):
+def speech(_text, path, _language, speaking_rate=None):
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
@@ -35,11 +35,34 @@ class AudioCacheTests(CsvFixtureMixin, unittest.TestCase):
             self.assertTrue(timing["tts_cache_hit"])
             self.assertEqual(generate.call_count, 1)
             self.assertNotEqual(first, audio_cache.cached_speech("Total 343", "en"))
-            self.assertNotEqual(first, audio_cache.cached_speech("Total 342", "hi"))
+            self.assertNotEqual(first, audio_cache.cached_speech("कुल 342", "hi"))
             first.write_bytes(first.read_bytes()[:44])
             self.assertFalse(audio_cache.valid_audio(first))
             audio_cache.cached_speech("Total 342", "en")
             self.assertEqual(generate.call_count, 4)
+
+    def test_csv_names_use_selected_native_voice_without_native_csv_columns(self):
+        from app.speech_segments import english_name_segments
+        for language, text in (
+            ('hi', 'क्या हम Demo Student One के माता-पिता से बात कर रहे हैं?'),
+            ('kn', 'Demo Student One ಅವರ ಪೋಷಕರೇ? ಮಾರ್ಗದರ್ಶಕರಾದ Demo Parent One ಅವರನ್ನು ಸಂಪರ್ಕಿಸಿ.'),
+        ):
+            with self.subTest(language=language), scratch_dir() as root, \
+                 patch.object(settings, 'recordings_dir', root), \
+                 patch.object(audio_cache, 'synthesize', side_effect=speech) as generate, \
+                 patch('app.speech_segments.native_name', side_effect=lambda name, lang: 'नम' if lang == 'hi' else 'ನಮ'):
+                segments = english_name_segments(text, language)
+                self.assertEqual(''.join(part for part, _ in segments), text)
+                path = audio_cache.cached_speech(text, language)
+                self.assertTrue(audio_cache.valid_audio(path))
+                names = [call.args[0] for call in generate.call_args_list if call.args[2] == language]
+                self.assertIn('नम' if language == 'hi' else 'ನಮ', names)
+                for call in generate.call_args_list:
+                    if call.args[2] in {'hi', 'kn'}:
+                        self.assertFalse(any('a' <= char.lower() <= 'z' for char in call.args[0]))
+                count = generate.call_count
+                self.assertEqual(audio_cache.cached_speech(text, language), path)
+                self.assertEqual(generate.call_count, count)
 
     def test_failure_leaves_no_final_or_partial_audio(self):
         with scratch_dir() as root, patch.object(settings, "recordings_dir", root), \
@@ -82,7 +105,8 @@ class AudioCacheTests(CsvFixtureMixin, unittest.TestCase):
         session = CallSession(expected_phone=DEMO_PHONE, records=[load_students()[0]])
         with scratch_dir() as root, patch.object(settings, "recordings_dir", root), \
              patch.object(settings, "ask_language_before_identity", True), \
-             patch.object(audio_cache, "synthesize", side_effect=speech):
+             patch.object(audio_cache, "synthesize", side_effect=speech), \
+             patch('app.speech_segments.native_name', side_effect=lambda name, lang: 'नाम' if lang == 'hi' else 'ಹೆಸರು' if lang == 'kn' else name):
             self.assertFalse(audio_cache.call_audio_status(session)["ready"])
             audio_cache.prepare_call_audio(session, include_queries=True)
             self.assertTrue(audio_cache.call_audio_status(session)["ready"])
@@ -98,7 +122,8 @@ class AudioCacheTests(CsvFixtureMixin, unittest.TestCase):
         with scratch_dir() as root, patch.object(settings, 'recordings_dir', root), \
              patch.object(settings, 'ask_language_before_identity', True), \
              patch.object(settings, 'prepare_query_audio', True), \
-             patch.object(audio_cache, 'synthesize', side_effect=speech):
+             patch.object(audio_cache, 'synthesize', side_effect=speech), \
+             patch('app.speech_segments.native_name', side_effect=lambda name, lang: 'नाम' if lang == 'hi' else 'ಹೆಸರು' if lang == 'kn' else name):
             audio_cache.prepare_call_audio(session)
             self.assertFalse(session.was_verified)
             self.assertEqual(session.wards, [])

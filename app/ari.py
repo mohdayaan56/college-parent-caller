@@ -35,11 +35,22 @@ _dead_channels: set[str] = set()
 _greetings: dict[str, tuple[str, Path]] = {}
 _play_timings: dict[str, dict] = {}
 _language_digits: dict[str, asyncio.Queue] = {}
+_scripted_channels: set[str] = set()
+_recent_scripted_digits: dict[str, tuple[str, float]] = {}
 
 
 def _receive_language_digit(channel_id: str, digit: str, source="ari") -> None:
     queue = _language_digits.get(channel_id)
-    if queue is not None and digit in {"1", "2", "3"} and queue.empty():
+    allowed = set('0123456789*#') if channel_id in _scripted_channels else {'1', '2', '3'}
+    if channel_id in _scripted_channels:
+        now = monotonic()
+        previous = _recent_scripted_digits.get(channel_id)
+        if previous and previous[0] == digit and now - previous[1] < 0.8:
+            print(f"[ARI DTMF] channel={channel_id} duplicate digit={digit} ignored", flush=True)
+            return
+    if queue is not None and digit in allowed and queue.empty():
+        if channel_id in _scripted_channels:
+            _recent_scripted_digits[channel_id] = (digit, monotonic())
         print(f"[ARI DTMF] channel={channel_id} digit={digit} source={source}")
         queue.put_nowait(digit)
 
@@ -431,6 +442,16 @@ async def handle_stasis(channel_id: str, session: CallSession) -> None:
     tap = None
     _language_digits[channel_id] = asyncio.Queue(maxsize=1)
     try:
+        if getattr(session, 'scripted', False):
+            _scripted_channels.add(channel_id)
+            if settings.outbound_channel_driver == 'mobile':
+                # The phone bridge may deliver audible DTMF instead of ARI events.
+                # Feed tones only: never call collect(), ASR, VAD, or save audio.
+                tap = StreamingTap(channel_id, _ari, alive=lambda:channel_id not in _dead_channels,
+                    on_digit=lambda digit:_receive_language_digit(channel_id, digit, 'inband'))
+                await tap.open()
+            await _scripted_turn_loop(channel_id, session, tone_tap=tap)
+            return
         if settings.streaming_stt_enabled:
             tap = StreamingTap(channel_id, _ari, alive=lambda:channel_id not in _dead_channels,
                 on_digit=lambda digit:_receive_language_digit(channel_id, digit, 'inband'))
@@ -441,9 +462,45 @@ async def handle_stasis(channel_id: str, session: CallSession) -> None:
                 tap = None
         await _handle_parent_turns(channel_id, session, tap)
     finally:
+        _scripted_channels.discard(channel_id)
+        _recent_scripted_digits.pop(channel_id, None)
         _language_digits.pop(channel_id, None)
         if tap:
             await tap.close()
+
+
+async def _scripted_turn_loop(channel_id, session, tone_tap=None):
+    """Only PBX keypad events can advance a scripted call; never open a mic tap."""
+    _dead_channels.discard(channel_id)
+    await _answer(channel_id)
+    turn = session.greeting()
+    while channel_id not in _dead_channels:
+        timing = {'session_id': session.session_id, 'recording_finished_at': monotonic(),
+                  'language': session.language, 'input_method': 'dtmf', 'llm_used': False,
+                  'llm_seconds': 0.0, 'stt_seconds': 0.0, 'scripted_ivr': True}
+        if turn.hangup:
+            await _play_reply(channel_id, turn.reply, session.language, timing)
+            await _hangup(channel_id)
+            return
+        capture = await _play_keypad_menu(channel_id,
+            _play_reply(channel_id, turn.reply, session.language, timing),
+            interrupt_on_digit=session.state != CallState.AWAITING_OPTION)
+        try:
+            _, digit = await capture
+            if tone_tap is not None:
+                receiver = tone_tap.receiver
+                print('[PHONE KEYPAD] '+json.dumps({'session_id':session.session_id,
+                    'digit':digit or None, 'rtp_packets':receiver.packets,
+                    'tone_windows':receiver.tones.observed_windows,
+                    'candidate_windows':receiver.tones.candidate_windows}), flush=True)
+        finally:
+            if not capture.done():
+                capture.cancel()
+                with suppress(asyncio.CancelledError):
+                    await capture
+        if channel_id in _dead_channels:
+            return
+        turn = session.handle_text(digit or '', use_llm=False)
 
 
 async def _play_reply_listening(channel_id, session, tap, turn, timing):
@@ -539,7 +596,7 @@ async def _wait_keypad_choice(channel_id, playback_finished=None):
                     await task
 
 
-async def _play_keypad_menu(channel_id,play):
+async def _play_keypad_menu(channel_id, play, interrupt_on_digit=True):
     finished = asyncio.Event()
     capture = asyncio.create_task(_wait_keypad_choice(channel_id,finished))
     playback = asyncio.create_task(play)
@@ -547,8 +604,11 @@ async def _play_keypad_menu(channel_id,play):
     try:
         await asyncio.wait((capture,playback),return_when=asyncio.FIRST_COMPLETED)
         if capture.done() and not playback.done():
-            playback.cancel()
-            with suppress(asyncio.CancelledError):
+            if interrupt_on_digit:
+                playback.cancel()
+                with suppress(asyncio.CancelledError):
+                    await playback
+            else:
                 await playback
         else:
             await playback

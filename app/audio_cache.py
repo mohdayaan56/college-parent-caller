@@ -1,4 +1,4 @@
-"""Prepare speech before dialing; reuse only an exact text/language match."""
+"""Synthesize speech when needed and reuse exact text/language cache hits."""
 from copy import deepcopy
 import csv
 import asyncio
@@ -16,6 +16,7 @@ from uuid import uuid4
 from app.config import ROOT, settings
 from app.conversation import CallSession, CallState, reply_for_intent, rewrite_intent_reply, with_followup
 from app.language import phrase, menu_segments
+from app.speech_segments import english_name_segments, person_name_segments
 from app.tts import synthesize, write_ulaw_or_pcm8k
 
 _lock = threading.Lock()
@@ -28,12 +29,12 @@ def _pronunciation_fingerprint(language, versions):
         path = Path(name)
         if not path.is_file():
             continue
-        if path.suffix in {".pt", ".onnx"}:
+        if path.suffix in {".pt", ".onnx", ".bin"}:
             native.append((name, _mtime, _size))
         elif path.suffix == ".csv":
             with path.open(encoding="utf-8-sig", newline="") as stream:
                 for row in csv.DictReader(stream):
-                    for field in ("parent_name", "student_name"):
+                    for field in ("parent_name", "student_name", "mentor_name", "teacher_name", "sap_venue", "sap_time"):
                         native.append((row.get(field, ""), row.get(f"{field}_{language}", "")))
         else:
             native.append((name, hashlib.sha256(path.read_bytes()).hexdigest()))
@@ -41,13 +42,18 @@ def _pronunciation_fingerprint(language, versions):
 
 
 def _speech_version(language):
-    paths = [ROOT / "data/vits-pronunciations.json", ROOT / "scripts/vits_service.py",
-             ROOT / "scripts/number_speech.py",
-             ROOT / "scripts/vits_dynamic.py", ROOT / "scripts/vits_decoder.py", ROOT / "app/tts.py"]
+    if settings.tts_engine == 'sarvam':
+        paths = [ROOT / "scripts/number_speech.py", ROOT / "app/tts.py"]
+    else:
+        paths = [ROOT / "data/vits-pronunciations.json", ROOT / "scripts/vits_service.py",
+                 ROOT / "scripts/number_speech.py",
+                 ROOT / "scripts/vits_dynamic.py", ROOT / "scripts/vits_decoder.py", ROOT / "app/tts.py",
+                 ROOT / "app/speech_segments.py", ROOT / "data/faculty_students_template.csv",
+                 ROOT / "runtime/deployment/indicxlit/indicxlit_ct2_fp32/model.bin"]
     voice = ROOT / "models/voiceapi-vits" / f"{language}_female"
     paths.extend((voice / f"{language}_female_vits_30hrs.pt", voice / "chars.txt", voice / "extra.py"))
     paths.extend((voice / 'frontend.pt', voice / 'decoder.onnx'))
-    if language in {"hi", "kn"}:
+    if settings.tts_engine != 'sarvam':
         paths.append(settings.csv_path)
     versions = []
     for path in paths:
@@ -59,13 +65,19 @@ def _speech_version(language):
     return _pronunciation_fingerprint(language, tuple(versions))
 
 
-def cache_path(text: str, language: str) -> Path:
-    version = ([_speech_version(lang) for lang in ('en','hi','kn')]
-               if menu_segments(text,settings.college_name) else _speech_version(language))
-    identity = ["full-vits-v3", settings.tts_engine, settings.vits_url,
+def cache_path(text: str, language: str, speaking_rate: float | None = None) -> Path:
+    rate = settings.tts_speaking_rate if speaking_rate is None else speaking_rate
+    version = [_speech_version(language)]
+    if language in {'hi', 'kn'}:
+        version.append(_speech_version('en'))
+    identity = ["full-vits-v5", settings.tts_engine, settings.vits_url,
                 str(settings.piper_model), str(settings.piper_hindi_model),
-                str(settings.mms_kannada_model), settings.tts_speaking_rate,
+                str(settings.mms_kannada_model), rate,
                 version, language, text]
+    if settings.tts_engine == 'sarvam':
+        identity.extend((settings.sarvam_model, settings.sarvam_speaker_en,
+                         settings.sarvam_speaker_hi, settings.sarvam_speaker_kn,
+                         settings.sarvam_pace_hi, settings.sarvam_pace_kn))
     digest = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
     return settings.recordings_dir / "speech-cache" / f"{digest}.wav"
 
@@ -80,20 +92,30 @@ def valid_audio(path: Path) -> bool:
         return False
 
 
-def cached_speech(text: str, language: str, timing: dict | None = None) -> Path:
-    path = cache_path(text, language)
+def cached_speech(text: str, language: str, timing: dict | None = None,
+                  speaking_rate: float | None = None, allow_names: bool = True) -> Path:
+    rate = settings.tts_speaking_rate if speaking_rate is None else speaking_rate
+    path = cache_path(text, language, rate)
     started = monotonic()
     if valid_audio(path):
         if timing is not None:
             timing.update(tts_cache_hit=True, tts_seconds=0.0, audio_conversion_seconds=0.0,
                           audio_cache_lookup_seconds=round(monotonic() - started, 4))
         return path
-    segments = menu_segments(text,settings.college_name)
+    menu = menu_segments(text, settings.college_name)
+    names = person_name_segments(text, language) if not menu and allow_names and settings.tts_engine != 'sarvam' else None
+    segments = menu or names or (english_name_segments(text, language) if settings.tts_engine != 'sarvam' else None)
     if segments:
         # Use each instruction's own voice before joining one phone WAV.
-        parts = [cached_speech(part,lang) for part,lang in segments]
+        if names:
+            parts = [cached_speech(part, lang, speaking_rate=part_rate or rate, allow_names=False)
+                     for part, lang, part_rate in names if any(char.isalnum() for char in part)]
+        else:
+            parts = [cached_speech(part,lang,speaking_rate=rate,allow_names=False)
+                     for part,lang in segments if any(char.isalnum() for char in part)]
         with _lock:
-            _assemble_chunks(text,language,parts)
+            _assemble_chunks(text,language,parts,gap_frames=400 if names else 1200,
+                             speaking_rate=rate)
         if timing is not None:
             timing.update(tts_cache_hit=False,tts_seconds=round(monotonic()-started,3),
                           audio_conversion_seconds=0.0)
@@ -109,7 +131,7 @@ def cached_speech(text: str, language: str, timing: dict | None = None) -> Path:
         playable = path.parent / f"tmp-{uuid4().hex}-8k.wav"
         try:
             stage = monotonic()
-            synthesize(text, original, language)
+            synthesize(text, original, language, speaking_rate=rate)
             tts_seconds = monotonic() - stage
             stage = monotonic()
             write_ulaw_or_pcm8k(original, playable)
@@ -128,6 +150,9 @@ def cached_speech(text: str, language: str, timing: dict | None = None) -> Path:
 
 def call_audio_plan(session: CallSession, languages=None, include_queries=False, prepare_llm=False):
     """Simulate known turns on copies; preserve the real session and privacy gate."""
+    if getattr(session, 'scripted', False):
+        from app.scripted_ivr import audio_plan
+        return audio_plan(session, languages)
     opening = deepcopy(session)
     greeting = opening.greeting()
     plan = [(greeting.reply, opening.language)]
@@ -208,8 +233,9 @@ def speech_chunks(text: str, max_chars: int = 140) -> list[str]:
     return parts
 
 
-def _assemble_chunks(text: str, language: str, parts: list[Path]) -> None:
-    destination = cache_path(text, language)
+def _assemble_chunks(text: str, language: str, parts: list[Path], gap_frames: int = 1200,
+                     speaking_rate: float | None = None) -> None:
+    destination = cache_path(text, language, speaking_rate)
     if valid_audio(destination):
         return
     temporary = destination.parent / f"tmp-{uuid4().hex}-joined.wav"
@@ -222,7 +248,7 @@ def _assemble_chunks(text: str, language: str, parts: list[Path]) -> None:
                 with wave.open(str(part), "rb") as source:
                     out.writeframes(source.readframes(source.getnframes()))
                 if index < len(parts) - 1:
-                    out.writeframes(b"\0\0" * 1200)  # 150 ms between clauses.
+                    out.writeframes(b"\0\0" * gap_frames)
         temporary.chmod(0o666)
         temporary.replace(destination)
     finally:

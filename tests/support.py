@@ -29,6 +29,8 @@ class CsvFixtureMixin:
         self._previous_language_choice = settings.ask_language_before_identity
         self._previous_ollama_enabled = settings.ollama_enabled
         self._previous_understand_all = settings.llm_understand_every_input
+        self._previous_scripted_ivr = settings.scripted_ivr_enabled
+        settings.scripted_ivr_enabled = False  # these fixtures exercise the legacy conversational mode
         settings.llm_understand_every_input = False  # legacy renderer and fallback scenarios
         settings.ollama_enabled = False  # unit tests never contact a live model
         # Existing scenario tests exercise the conversation after language choice.
@@ -40,3 +42,4 @@ class CsvFixtureMixin:
         settings.ask_language_before_identity = self._previous_language_choice
         settings.ollama_enabled = self._previous_ollama_enabled
         settings.llm_understand_every_input = self._previous_understand_all
+        settings.scripted_ivr_enabled = self._previous_scripted_ivr

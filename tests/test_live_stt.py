@@ -1,4 +1,5 @@
 import asyncio
+import socket
 import struct
 import unittest
 from types import SimpleNamespace
@@ -269,7 +270,11 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
                 await tap.collect(SimpleNamespace(transcription_language='en'))
         self.assertIsNone(tap.receiver.queue)
         ari.side_effect=RuntimeError('setup failed')
-        with patch.object(settings,'streaming_audio_bind_host','127.0.0.1'):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(('127.0.0.1', 0))
+            available_port = probe.getsockname()[1]
+        with patch.object(settings,'streaming_audio_bind_host','127.0.0.1'), \
+             patch.object(settings,'streaming_audio_port',available_port):
             with self.assertRaises(RuntimeError):await tap.open()
         self.assertIsNone(tap.transport)
         self.assertGreaterEqual(ari.await_count,4)

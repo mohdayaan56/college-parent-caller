@@ -180,6 +180,11 @@ def subject_label(language: str, subject: str) -> str:
 
 
 def menu_segments(text: str, college: str):
+    from app.scripted_ivr import language_menu, opening_segments
+    menu = language_menu()
+    if text.endswith(menu):
+        prefix = text[:-len(menu)].strip()
+        return ([(prefix, 'en')] if prefix else []) + opening_segments()
     instructions = [('Press 1 for English.','en'),
                     ('हिंदी के लिए 2 दबाइए।','hi'),
                     ('ಕನ್ನಡಕ್ಕಾಗಿ 3 ಅನ್ನು ಒತ್ತಿ.','kn')]

@@ -21,8 +21,7 @@ from uuid import uuid4
 import httpx
 
 from app.ari import originate
-from app.audio_cache import prepare_call_audio
-from app.conversation import CallSession
+from app.conversation import CallSession, new_session
 from app.config import ROOT, settings
 from app.csv_store import CsvError, StudentRecord, load_students
 from app.phone import digits_only, normalize_phone
@@ -46,14 +45,28 @@ def _db():
           id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id),
           phone TEXT NOT NULL, parent_name TEXT NOT NULL, records_json TEXT NOT NULL,
           status TEXT NOT NULL DEFAULT 'queued', session_id TEXT, channel_id TEXT,
-          detail TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-          UNIQUE(campaign_id, phone)
+          detail TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS opt_out_phones (
           phone TEXT PRIMARY KEY, created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
         """
     )
+    schema = db.execute("SELECT sql FROM sqlite_master WHERE name='campaign_calls'").fetchone()[0]
+    if 'UNIQUE(campaign_id, phone)' in schema:
+        # Older installs grouped by phone. Keep their call history while allowing
+        # a separate, private announcement for each CSV student row.
+        db.executescript("""
+            CREATE TABLE campaign_calls_new (
+              id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+              phone TEXT NOT NULL, parent_name TEXT NOT NULL, records_json TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'queued', session_id TEXT, channel_id TEXT,
+              detail TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO campaign_calls_new SELECT * FROM campaign_calls;
+            DROP TABLE campaign_calls;
+            ALTER TABLE campaign_calls_new RENAME TO campaign_calls;
+        """)
     try:
         with db:
             yield db
@@ -63,6 +76,18 @@ def _db():
 
 def _groups(path: Path) -> list[tuple[str, str, list[StudentRecord]]]:
     rows = load_students(path)
+    if settings.scripted_ivr_enabled:
+        groups = []
+        ids = set()
+        for row in rows:
+            phone = normalize_phone(row.parent_phone)
+            if not 10 <= len(digits_only(phone)) <= 15 or not row.parent_name or not row.student_name:
+                raise CsvError(f"Missing parent, student or valid phone for {row.student_id}")
+            if not row.student_id or row.student_id in ids:
+                raise CsvError(f"Missing or duplicate student_id: {row.student_id!r}")
+            ids.add(row.student_id)
+            groups.append((phone, row.parent_name, [row]))
+        return groups
     grouped: dict[str, tuple[str, list[StudentRecord]]] = {}
     student_ids: set[str] = set()
     for row in rows:
@@ -76,7 +101,7 @@ def _groups(path: Path) -> list[tuple[str, str, list[StudentRecord]]]:
             raise CsvError(f"Missing parent or student name for {row.student_id}")
         if row.language not in {"en", "hi", "kn"}:
             raise CsvError(f"Unsupported language for {row.student_id}: {row.language}")
-        if row.language != "en" and not getattr(row, f"parent_name_{row.language}"):
+        if not settings.scripted_ivr_enabled and row.language != "en" and not getattr(row, f"parent_name_{row.language}"):
             raise CsvError(f"Missing parent_name_{row.language} for {row.student_id}")
         if any(not 0 <= score <= settings.max_marks_per_subject for score in row.marks.values()):
             raise CsvError(f"Marks outside 0-{settings.max_marks_per_subject} for {row.student_id}")
@@ -84,7 +109,7 @@ def _groups(path: Path) -> list[tuple[str, str, list[StudentRecord]]]:
             name, wards = grouped[phone]
             if name.casefold() != row.parent_name.casefold():
                 raise CsvError(f"One phone has different parent names (student {row.student_id})")
-            if wards[0].language != row.language:
+            if not settings.scripted_ivr_enabled and wards[0].language != row.language:
                 raise CsvError(f"One phone has different languages (student {row.student_id})")
             wards.append(row)
         else:
@@ -205,13 +230,19 @@ async def run_campaign(campaign_id: str, limit: int, wait_seconds: int) -> dict:
     campaign_status(campaign_id)
     with _db() as db:
         queued = db.execute(
-            "SELECT records_json FROM campaign_calls WHERE campaign_id=? AND status='queued'",
+            "SELECT phone, records_json FROM campaign_calls WHERE campaign_id=? AND status='queued'",
             (campaign_id,),
         ).fetchall()
     if not queued:
         return campaign_status(campaign_id)
-    languages = {json.loads(row["records_json"])[0].get("language", "en") for row in queued}
-    if settings.tts_engine == "voiceapi_vits":
+    languages = ({"en", "kn", "hi"} if settings.scripted_ivr_enabled else
+                 {json.loads(row["records_json"])[0].get("language", "en") for row in queued})
+    if settings.tts_engine == "sarvam":
+        if not settings.sarvam_api_key:
+            raise RuntimeError("Sarvam API key is missing. Run scripts/Save-SarvamCredentials.ps1.")
+        if settings.sarvam_model != "bulbul:v3":
+            raise RuntimeError("This campaign is configured for Sarvam Bulbul v3 speakers")
+    elif settings.tts_engine == "voiceapi_vits":
         async with httpx.AsyncClient(trust_env=False) as client:
             response = await client.get(settings.vits_url.rstrip('/') + '/health', timeout=10)
             response.raise_for_status()
@@ -243,7 +274,9 @@ async def run_campaign(campaign_id: str, limit: int, wait_seconds: int) -> dict:
             raise RuntimeError("Indic Parler TTS Python dependencies are missing")
     else:
         raise RuntimeError("A real TTS engine is required before dispatch")
-    if settings.stt_engine == "meta_omnilingual":
+    if settings.scripted_ivr_enabled:
+        pass  # Keypad-only campaigns never need speech recognition models.
+    elif settings.stt_engine == "meta_omnilingual":
         async with httpx.AsyncClient(trust_env=False) as client:
             response = await client.get(settings.meta_stt_url.rstrip('/') + '/health', timeout=10)
             response.raise_for_status()
@@ -299,7 +332,6 @@ async def run_campaign(campaign_id: str, limit: int, wait_seconds: int) -> dict:
             snapshot = records_for_call(call_id)
             if snapshot is None:
                 raise RuntimeError("Campaign student snapshot unavailable")
-            await asyncio.to_thread(prepare_call_audio, CallSession(expected_phone=phone, records=snapshot[1]))
             channel = await originate(phone, f"campaign:{call_id}")
             with _db() as db:
                 db.execute(

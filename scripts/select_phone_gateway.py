@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 import shutil
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 STATE = ROOT / 'runtime/deployment'
 
 
@@ -14,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--destination', required=True, help='Authorized demo receiver in E.164 format')
     parser.add_argument('--sim-number', required=True, help='Calling phone SIM in E.164 format')
+    parser.add_argument('--student-id', default='demo-phone-001', help='CSV record used for the controlled test')
     args = parser.parse_args()
     if not all(re.fullmatch(r'\+[1-9][0-9]{7,14}', value) for value in (args.destination, args.sim_number)):
         parser.error('Phone numbers must use E.164 format, including the leading +')
@@ -46,19 +49,24 @@ def main():
     with students.open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream)
         fields, records = reader.fieldnames, list(reader)
-    phone_record = next((row for row in records if row['student_id'] == 'demo-phone-001'), None)
+    phone_record = next((row for row in records if row['student_id'] == args.student_id), None)
     if phone_record is None:
+        if args.student_id != 'demo-phone-001':
+            raise ValueError('Selected student_id is not in the active CSV')
         row = next(row for row in records if row['student_id'] == 'demo-001').copy()
         row.update(student_id='demo-phone-001', parent_phone=args.destination)
         records.append(row)
     else:
-        phone_record['parent_phone'] = args.destination
-    with students.open('w', encoding='utf-8', newline='') as stream:
-        writer = csv.DictWriter(stream, fields)
-        writer.writeheader()
-        writer.writerows(records)
+        from app.phone import phones_match
+        if not phones_match(phone_record['parent_phone'], args.destination):
+            raise ValueError('Destination does not match the selected CSV record')
+    if phone_record is None:
+        with students.open('w', encoding='utf-8', newline='') as stream:
+            writer = csv.DictWriter(stream, fields)
+            writer.writeheader()
+            writer.writerows(records)
     (STATE/'bluetooth/call-target.json').write_text(json.dumps({
-        'student_id':'demo-phone-001', 'destination':args.destination,
+        'student_id':args.student_id, 'destination':args.destination,
         'expected_sim_number':args.sim_number, 'scope':'One authorized controlled demo call'}, indent=2))
     print('Phone route configured with a fictional demo record; no call placed.')
 

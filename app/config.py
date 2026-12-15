@@ -16,7 +16,8 @@ class Settings(BaseSettings):
     )
 
     csv_path: Path = ROOT / "data" / "students.csv"
-    college_name: str = "the college"
+    college_name: str = "Vidyavardhaka College of Engineering, Mysuru"
+    scripted_ivr_enabled: bool = True
     recordings_dir: Path = ROOT / "recordings"
     campaign_db_path: Path = ROOT / 'data' / 'campaigns.sqlite3'
     max_marks_per_subject: int = 100
@@ -73,6 +74,14 @@ class Settings(BaseSettings):
     tts_engine: str = "piper"
     vits_url: str = "http://127.0.0.1:8012"
     vits_timeout_seconds: float = 90.0
+    sarvam_api_key: str = ""
+    sarvam_model: str = "bulbul:v3"
+    sarvam_timeout_seconds: float = 120.0
+    sarvam_speaker_en: str = "ishita"
+    sarvam_speaker_hi: str = "priya"
+    sarvam_speaker_kn: str = "ishita"
+    sarvam_pace_hi: float = Field(default=0.97, ge=0.5, le=2.0)
+    sarvam_pace_kn: float = Field(default=0.97, ge=0.5, le=2.0)
     piper_bin: str = "piper"
     piper_model: Path = ROOT / "models" / "en_US-lessac-medium.onnx"
     piper_hindi_model: Path = ROOT / "models" / "hi_IN-rohan-medium.onnx"
@@ -81,7 +90,7 @@ class Settings(BaseSettings):
     indic_parler_description_tokenizer: Path = ROOT / "models" / "indic-parler-description-tokenizer"
     kokoro_voice: str = "af_heart"
     tts_sample_rate: int = 16000
-    tts_speaking_rate: float = Field(default=0.95, ge=0.85, le=1.15)
+    tts_speaking_rate: float = Field(default=0.88, ge=0.85, le=1.15)
 
     ari_enabled: bool = False
     ari_url: str = "http://127.0.0.1:8088/ari"

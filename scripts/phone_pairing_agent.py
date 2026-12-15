@@ -61,9 +61,12 @@ class PhoneAgent(dbus.service.Object):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--phone", required=True)
+    parser.add_argument("--adapter", default="hci0")
     args = parser.parse_args()
     if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", args.phone):
         parser.error("phone must be a Bluetooth MAC address")
+    if not re.fullmatch(r"hci[0-9]+", args.adapter):
+        parser.error("adapter must be an hci adapter name")
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
     loop = GLib.MainLoop()
@@ -73,7 +76,7 @@ def main():
     path = "/college/phone_agent"
     manager.RegisterAgent(path, "DisplayYesNo")
     manager.RequestDefaultAgent(path)
-    props = dbus.Interface(bus.get_object("org.bluez", "/org/bluez/hci0"),
+    props = dbus.Interface(bus.get_object("org.bluez", f"/org/bluez/{args.adapter}"),
                            "org.freedesktop.DBus.Properties")
     previous_pairable = props.Get("org.bluez.Adapter1", "Pairable")
     props.Set("org.bluez.Adapter1", "Pairable", dbus.Boolean(True))

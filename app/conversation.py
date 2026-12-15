@@ -20,6 +20,8 @@ class CallState(str, Enum):
     VERIFIED = "verified"
     DENIED = "denied"
     ENDED = "ended"
+    AWAITING_OPTION = "awaiting_option"
+    AWAITING_REPLAY = "awaiting_replay"
 
 
 GREETING = phrase("en", "greeting", college=settings.college_name)
@@ -530,8 +532,15 @@ def _match_parent(spoken: str, wards: list[StudentRecord], language: str = "en")
 _sessions: dict[str, CallSession] = {}
 
 
+def new_session(phone: str, records: list[StudentRecord] | None = None) -> CallSession:
+    if settings.scripted_ivr_enabled:
+        from app.scripted_ivr import ScriptedCallSession
+        return ScriptedCallSession(expected_phone=phone, records=records)
+    return CallSession(expected_phone=phone, records=records)
+
+
 def create_session(phone: str, records: list[StudentRecord] | None = None) -> CallSession:
-    session = CallSession(expected_phone=phone, records=records)
+    session = new_session(phone, records)
     _sessions[session.session_id] = session
     return session
 

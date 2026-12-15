@@ -1,5 +1,6 @@
 .env
 runtime/
+output/
 data/vits-pronunciations.json
 !.env.example
 .venv/
@@ -26,6 +27,7 @@ bench/parler-setup.py
 data/*.sqlite3*
 data/*.csv
 !data/students.example.csv
+!data/faculty_students_template.csv
 models/*
 !models/README.md
 piper/

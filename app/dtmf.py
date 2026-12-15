@@ -16,6 +16,8 @@ class ToneDigits:
         self.cosine, self.sine = np.cos(phase), np.sin(phase)
         self.pending = bytearray()
         self.candidate, self.run, self.latched, self.quiet = None, 0, None, 0
+        self.observed_windows = 0
+        self.candidate_windows = {}
 
     def reset(self):
         self.pending.clear()
@@ -41,6 +43,9 @@ class ToneDigits:
         self.pending.extend(pcm)
         while len(self.pending) >= 640:
             digit = self.classify(bytes(self.pending[:640]))
+            self.observed_windows += 1
+            if digit is not None:
+                self.candidate_windows[digit] = self.candidate_windows.get(digit, 0) + 1
             del self.pending[:320]  # 40 ms window, 20 ms advance
             if digit is None:
                 self.candidate, self.run = None, 0

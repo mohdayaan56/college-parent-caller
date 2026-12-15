@@ -1,5 +1,7 @@
 # Local SIP demo on this PC
 
+**Current default:** keypad-only announcements. Language keys are **1 English, 2 Kannada, 3 Hindi**. Confirm parent with 1 (2 = wrong number), choose 1 marks / 2 attendance / 3 SAP, then 1 replay / 2 exit. See [FACULTY_ANNOUNCEMENTS.md](FACULTY_ANNOUNCEMENTS.md). The spoken Q&A and interruption notes below describe the earlier conversational mode, which now requires `SCRIPTED_IVR_ENABLED=false`.
+
 Marks and totals now use whole-number pronunciation; 342/400 is spoken as
 "three hundred and forty-two out of four hundred" in English, with native
 Hindi/Kannada equivalents. See [NUMBER_SPEECH_FIX.md](NUMBER_SPEECH_FIX.md).

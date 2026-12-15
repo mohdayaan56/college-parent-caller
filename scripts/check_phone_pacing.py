@@ -9,7 +9,7 @@ from scripts.vits_service import load, synthesize, SpeechRequest
 
 def main():
     durations = {}
-    speaking_rate = float(os.environ.get('TTS_SPEAKING_RATE','0.95'))
+    speaking_rate = float(os.environ.get('TTS_SPEAKING_RATE','0.88'))
     text = "Hello. What would you like to know about your child's marks?"
     for rate in (1.0,speaking_rate):
         load('en',rate)

@@ -281,7 +281,7 @@ class AudioTests(unittest.TestCase):
         with scratch_dir() as root:
             session = SimpleNamespace(language="en", greeting=Mock(return_value=SimpleNamespace(reply="Please say English, Hindi, or Kannada.")))
             generated = []
-            def fake_synthesize(text, path, language):
+            def fake_synthesize(text, path, language, speaking_rate=None):
                 generated.append((text, language))
                 with wave.open(str(path), "wb") as wav:
                     wav.setnchannels(1)

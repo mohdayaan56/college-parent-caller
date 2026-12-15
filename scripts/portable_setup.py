@@ -266,7 +266,8 @@ rewrite_contact=yes
     gpu(ollama)
     caller_env = {'APP_HOST': '0.0.0.0', 'APP_PORT': '8113', 'ADMIN_API_TOKEN': secret['admin_token'],
         'CSV_PATH': '/workspace/runtime/deployment/students.csv',
-        'RECORDINGS_DIR': '/workspace/runtime/deployment/recordings', 'COLLEGE_NAME': 'the college',
+        'RECORDINGS_DIR': '/workspace/runtime/deployment/recordings', 'COLLEGE_NAME': 'Vidyavardhaka College of Engineering, Mysuru',
+        'SCRIPTED_IVR_ENABLED': 'true', 'LANGUAGE_MENU_KEYPAD_ONLY': 'true',
         'CAMPAIGN_DB_PATH': '/workspace/runtime/deployment/campaigns.sqlite3',
         'ARI_ENABLED': 'true', 'ARI_URL': 'http://pbx:8088/ari', 'ARI_USER': 'college',
         'ARI_PASSWORD': secret['ari_password'], 'ARI_APP': 'parent-marks',
@@ -274,12 +275,12 @@ rewrite_contact=yes
         'STT_ENGINE': 'meta_omnilingual', 'META_STT_URL': 'http://stt:8110',
         'TTS_ENGINE': 'voiceapi_vits', 'VITS_URL': 'http://vits:8112',
         'OLLAMA_URL': 'http://ollama:11434', 'OLLAMA_MODEL': MODEL,
-        'OLLAMA_ENABLED': 'true', 'LLM_GENERATE_REPLIES': 'true', 'OLLAMA_THINK': 'false',
+        'OLLAMA_ENABLED': 'false', 'LLM_GENERATE_REPLIES': 'false', 'OLLAMA_THINK': 'false',
         'OLLAMA_TIMEOUT_SECONDS': '45', 'OLLAMA_NUM_CTX': '4096', 'OLLAMA_NUM_PREDICT': '96',
         'LLM_UNDERSTAND_EVERY_INPUT': 'true',
         'REQUIRE_PREPARED_CALL_AUDIO': 'true', 'PREPARE_QUERY_AUDIO': 'true',
         'ASK_LANGUAGE_BEFORE_IDENTITY': 'true', 'RECORD_MAX_SECONDS': '12', 'RECORD_SILENCE_SECONDS': '1',
-        'STREAMING_STT_ENABLED': 'true', 'STREAMING_AUDIO_ADVERTISE_HOST': 'caller',
+        'STREAMING_STT_ENABLED': 'false', 'STREAMING_AUDIO_ADVERTISE_HOST': 'caller',
         'STREAMING_AUDIO_BIND_HOST': '0.0.0.0', 'STREAMING_ENDPOINT_SECONDS': '1.0',
         'STREAMING_PARTIAL_MAX_REQUESTS': '1', 'STREAMING_PREFETCH_LLM': 'false',
         'ASTERISK_SOUNDS_DIR': '/var/lib/asterisk/sounds/parent-marks'}
@@ -418,11 +419,16 @@ def verify(args):
         for language, choice, affirmative, question in dialogues if demo else []:
             session = request_json(caller + '/sessions', {'student_id': 'demo-001'}, headers)
             path = caller + '/sessions/' + session['session_id'] + '/turn'
-            for text in (choice, affirmative, question):
+            caller_env = json.loads((STATE / 'compose.json').read_text())['services']['caller']['environment']
+            scripted = caller_env.get('SCRIPTED_IVR_ENABLED', 'true').lower() == 'true'
+            turns = ({'en':'1', 'kn':'2', 'hi':'3'}[language], '1', '1') if scripted else (choice, affirmative, question)
+            for text in turns:
                 turn = request_json(path, {'text': text}, headers, timeout=180)
             if not turn['verified'] or '342' not in turn['reply'] or '400' not in turn['reply']:
                 raise RuntimeError(language + ': grounded caller dialogue failed')
             report['checks'].append({'name': language + ' grounded caller dialogue', 'ok': True, 'reply': turn['reply']})
+            if scripted:
+                request_json(path, {'text': '2'}, headers)
         if args.profile == 'gpu':
             if not request_json(stt + '/health').get('cuda_verified'):
                 raise RuntimeError('STT CUDA execution unverified')

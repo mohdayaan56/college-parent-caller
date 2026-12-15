@@ -7,15 +7,17 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
 ROOT_FILES = ('PORTABLE_README.md', 'SETUP_GUIDE.md', 'HANDOVER_VALIDATION.md',
+              'README.md', 'FACULTY_ANNOUNCEMENTS.md', 'LOCAL_SIP_DEMO.md',
               'setup.ps1', 'setup.sh', '.env.example', '.gitignore', '.dockerignore')
 SCRIPTS = ('portable_setup.py', 'inference_provider.py', 'prepare_deployment_voices.py',
            'meta_onnx.py', 'meta_stt_service.py', 'vits_service.py', 'vits_dynamic.py',
-           'vits_decoder.py', 'speech_edges.py', 'package_portable.py')
+           'vits_decoder.py', 'speech_edges.py', 'number_speech.py', 'package_portable.py',
+           'configure_scripted_ivr.py', 'Upload-FacultyCsv.ps1', 'Run-LocalSipDemo.ps1', 'select_local_sip_demo.py')
 TESTS = ('__init__.py', 'support.py', 'test_portable_setup.py', 'test_api_auth.py',
          'test_ari.py', 'test_audio_cache.py', 'test_campaign.py', 'test_conversation.py',
          'test_csv_verify.py', 'test_live_stt.py', 'test_meta_stt.py',
          'test_streaming_audio.py', 'test_stt.py', 'test_optimized_speech.py',
-         'test_vits_dynamic.py', 'test_vits_normalize.py')
+         'test_vits_dynamic.py', 'test_vits_normalize.py', 'test_scripted_ivr.py')
 
 
 def release_paths():
@@ -25,7 +27,7 @@ def release_paths():
     paths += [ROOT / 'scripts' / name for name in SCRIPTS]
     paths += [ROOT / 'tests' / name for name in TESTS]
     paths += [ROOT / name for name in ('tests/fixtures/students.csv',
-        'data/students.example.csv', 'asterisk/Dockerfile', 'deploy/Dockerfile',
+        'data/students.example.csv', 'data/faculty_students_template.csv', 'asterisk/Dockerfile', 'deploy/Dockerfile',
         'deploy/requirements.txt', 'deploy/models.lock.json',
         'deploy/sip-provider.example.conf', 'deploy/ca/.gitkeep')]
     for path in paths:

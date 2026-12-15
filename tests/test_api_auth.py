@@ -11,6 +11,7 @@ class ApiAuthTests(unittest.TestCase):
     def test_unprepared_call_is_rejected_without_dialing(self):
         originate = AsyncMock()
         with patch.object(settings, "admin_api_token", "test-secret"), \
+             patch.object(settings, "scripted_ivr_enabled", False), \
              patch.object(settings, "require_prepared_call_audio", True), \
              patch("app.main.call_audio_status", return_value={"ready": False, "missing": 3, "required": 3}), \
              patch("app.main.originate", originate):
@@ -30,6 +31,20 @@ class ApiAuthTests(unittest.TestCase):
         prepare.assert_called_once()
         originate.assert_not_called()
 
+    def test_scripted_call_skips_speech_preparation(self):
+        with patch.object(settings, 'admin_api_token', 'test-secret'), \
+             patch.object(settings, 'scripted_ivr_enabled', True), \
+             patch.object(settings, 'require_prepared_call_audio', True), \
+             patch('app.main.call_audio_status') as status, \
+             patch('app.main.prepare_greeting') as greeting, \
+             patch('app.main.originate', AsyncMock(return_value={'id': 'fake'})) as originate:
+            response = TestClient(app).post('/calls/originate', json={'phone': '+919876543210'},
+                                           headers={'X-Admin-Token': 'test-secret'})
+        self.assertEqual(response.status_code, 200, response.text)
+        status.assert_not_called()
+        greeting.assert_not_called()
+        originate.assert_awaited_once()
+
     def test_introduction_is_ready_before_dialing(self):
         events = []
         def prepare(session):
@@ -38,6 +53,7 @@ class ApiAuthTests(unittest.TestCase):
             events.append("dial")
             return {"id": "test-channel"}
         with patch.object(settings, "admin_api_token", "test-secret"), \
+             patch.object(settings, "scripted_ivr_enabled", False), \
              patch("app.main.call_audio_status", return_value={"ready": True}), patch("app.main.prepare_greeting", prepare), patch("app.main.originate", originate):
             response = TestClient(app).post("/calls/originate", json={"phone": "+919876543210"},
                                            headers={"X-Admin-Token": "test-secret"})
@@ -47,6 +63,7 @@ class ApiAuthTests(unittest.TestCase):
     def test_failed_introduction_does_not_place_call(self):
         originate = AsyncMock()
         with patch.object(settings, "admin_api_token", "test-secret"), \
+             patch.object(settings, "scripted_ivr_enabled", False), \
              patch("app.main.call_audio_status", return_value={"ready": True}), patch("app.main.prepare_greeting", side_effect=RuntimeError("TTS unavailable")), \
              patch("app.main.originate", originate):
             response = TestClient(app).post("/calls/originate", json={"phone": "+919876543210"},

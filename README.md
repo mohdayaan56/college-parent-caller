@@ -1,12 +1,12 @@
 # College Parent Caller
 
-Local voice assistant for parent enquiries about a student's recorded marks, with English, Hindi and Kannada conversation, identity confirmation, keypad language selection and speech interruption support.
+Keypad-only parent announcements from **Vidyavardhaka College of Engineering, Mysuru**. The assistant speaks; parents select options using their phone keypad.
 
-The assistant sends recognized questions to the local LLM for interpretation and constructs factual answers from the authorized student's CSV record. It supports individual and all-subject marks, totals, percentages, comparisons and related calculations. The demo record is Mohammed Ayaan, parent zulkharnain, with marks 85, 91, 78 and 88 (342/400, 85.5%).
+The current flow is **1 English / 2 Kannada / 3 Hindi**, parent confirmation, then **1 all marks / 2 attendance / 3 upcoming SAP date**, followed by **1 replay / 2 exit / 3 main menu** and mentor contact details. Faculty upload up to 15 student records at `http://127.0.0.1:8113/faculty`. The [faculty CSV](data/faculty_students_template.csv) supplies one sequential call per row. Faculty enter English text; upload adds Hindi and Kannada phonetic spellings to the saved active CSV. Sarvam AI provides speech after each developer saves their own API key locally. Speech recognition and model interpretation are disabled in this mode. The previous conversational mode remains optional.
 
 ## Set up on another computer
 
-Clone this private repository using your own GitHub account after the owner grants access:
+Clone the repository:
 
 ```powershell
 git clone https://github.com/mohdayaan56/college-parent-caller.git
@@ -22,9 +22,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Action Install 
 
 For an 8 GB RTX 4060, append `-AllowLowVram` to both commands. This permits a trial; installation still checks CUDA and available resources. Use `-Profile cpu` for a computer without a suitable NVIDIA GPU. Installation downloads models and generates separate credentials on that computer; it does not place calls.
 
-See [SETUP_GUIDE.md](SETUP_GUIDE.md) for installation and SIP account configuration. That guide records the original portable baseline. The later RTX 4060 demo uses Whisper English recognition plus IndicConformer Hindi/Kannada, VITS voices and Gemma through Ollama; those optional model selectors are in `scripts/` and their guides are linked below. Installing the baseline alone does not reproduce every local demo override.
+See [TEAM_SETUP.md](TEAM_SETUP.md) for the current keypad-only Sarvam setup, including Docker, local SIP preview, CSV upload and the optional paired Android route. [SETUP_GUIDE.md](SETUP_GUIDE.md) describes the older conversational baseline; its model downloads are not needed to understand the current call flow.
 
 ## Computer call demo
+
+For the paired Android SIM route, startup commands, Docker socket recovery and live keypad test results, see [MOBILE_PHONE_CALLS.md](MOBILE_PHONE_CALLS.md).
+
+For outbound calls to mobile phones through Twilio and receiver keypad events, see [TWILIO_SETUP.md](TWILIO_SETUP.md). The custom announcement flow requires an upgraded Twilio account, a voice-capable caller number, and a public HTTPS endpoint.
 
 [LOCAL_SIP_DEMO.md](LOCAL_SIP_DEMO.md) describes the existing Windows MicroSIP demo. On a new computer, install a softphone and configure the generated local SIP account first. The convenience script expects portable MicroSIP at `runtime/deployment/demo-softphone/MicroSIP.exe` and the local `PJSIP/zoiper1` route. The executable and its account configuration are deliberately not in Git.
 
@@ -34,7 +38,7 @@ Once configured:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-LocalSipDemo.ps1
 ```
 
-Answer in MicroSIP, press 1 for English, 2 for Hindi or 3 for Kannada, confirm the demo parent's identity, and ask about the student. Local SIP rings a computer softphone. Calling mobile numbers requires a separately configured telephone service or gateway; Bluetooth calling remains experimental.
+Answer in MicroSIP, press 1 for English, 2 for Kannada or 3 for Hindi, then press 1 to confirm you are the named student's parent. Select 1 for marks, 2 for attendance or 3 for SAP. Local SIP rings a computer softphone. The paired Android route can place cellular calls and delivered live keypad events in the controlled test; use its commands in MOBILE_PHONE_CALLS.md for phone calls.
 
 ## Development
 
